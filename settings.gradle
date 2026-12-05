@@ -1,0 +1,6 @@
+plugins {
+    // Baixa o JDK 25 automaticamente se não estiver instalado
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'order-service'
