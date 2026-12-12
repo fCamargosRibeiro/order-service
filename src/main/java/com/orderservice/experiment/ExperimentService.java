@@ -189,7 +189,7 @@ public class ExperimentService {
                 maxLag = Math.max(maxLag, partitionLag.get(i));
             }
             Double settled = settledSeconds();
-            Double stable = drainSeconds == null || settled == null ? null : Math.max(0, drainSeconds - settled);
+            Double stable = drainSeconds == null || settled == null ? null : Math.max(0, Math.round((drainSeconds - settled) * 1000) / 1000.0);
             return new ArmStatus(topic.arm(), topic.topicName(), groupProtocol, state, startedAt, drainSeconds, settled, stable,
                     totalLag, totalEvents, emptyPartitions, maxLag, metrics.processedCount(topic));
         }
