@@ -4,6 +4,7 @@ import com.orderservice.contract.ExperimentTopic;
 import com.orderservice.contract.Topics;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
@@ -11,6 +12,7 @@ import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -44,15 +46,21 @@ public class ExperimentService {
     private final Map<ExperimentTopic, Arm> arms = new EnumMap<>(ExperimentTopic.class);
 
     public ExperimentService(KafkaListenerEndpointRegistry listenerRegistry,
-                             AdminClient experimentAdminClient,
+                             KafkaAdmin kafkaAdmin,
                              ExperimentMetrics metrics,
                              MeterRegistry meterRegistry) {
         this.listenerRegistry = listenerRegistry;
-        this.adminClient = experimentAdminClient;
+        this.adminClient = AdminClient.create(kafkaAdmin.getConfigurationProperties());
         this.metrics = metrics;
         for (ExperimentTopic topic : ExperimentTopic.values()) {
             arms.put(topic, new Arm(topic, meterRegistry));
         }
+    }
+
+    // Timeout curto: com o broker fora do ar, o close padrão segura o shutdown por até 60 s
+    @PreDestroy
+    void closeAdminClient() {
+        adminClient.close(Duration.ofSeconds(2));
     }
 
     public List<ArmStatus> start(List<ExperimentTopic> topics) {
