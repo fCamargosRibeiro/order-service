@@ -142,18 +142,18 @@ A conta de piso (custo × mensagens da thread mais carregada) explica os número
 
 Com 10 threads, o `by-type-status` fica acima desse piso porque algumas threads somam várias partições quentes: a mais carregada recebeu 16.794 mensagens, contra ~10 mil por thread no `balanced`. Com 50 threads, o `balanced` cai de 53 s para 12 s. O `by-type-status` cai só até a partição mais cheia, e metade das threads não recebe nenhuma mensagem.
 
-**2. Drain com pré-carga, protocolo do KIP-848** (`GROUP_PROTOCOL=consumer`, assignor `uniform` do broker, heartbeat padrão de 5 s):
+**2. Drain com pré-carga, protocolo do KIP-848** (`GROUP_PROTOCOL=consumer`, assignor `uniform` do broker). Rodei duas vezes: com o heartbeat padrão do broker (5 s) e com 1 s. O `compose.yaml` sobe com 1 s; para reproduzir o padrão, use `KIP848_HEARTBEAT_MS=5000 docker compose up -d kafka`.
 
-| Threads | Distribuição | Drain `balanced` (s) | Drain `by-type-status` (s) | Estabilização `balanced` / `by-type-status` (s) | Thread mais carregada `balanced` / `by-type-status` | Threads ociosas `by-type-status` |
+| Threads | Distribuição | Drain `balanced` (s), heartbeat 5 s → 1 s | Drain `by-type-status` (s), heartbeat 5 s → 1 s | Estabilização (s), heartbeat 5 s → 1 s | Thread mais carregada `by-type-status` (5 s / 1 s) | Threads ociosas `by-type-status` (1 s) |
 |---|---|---|---|---|---|---|
-| 10 | uniform | 68,8 | 118,8 | 10,3 / 10,3 | 10.184 / 19.805 | 0 de 10 |
-| 10 | skewed | 68,8 | 155,6 | 10,4 / 10,3 | 10.184 / 26.906 | 0 de 10 |
-| 50 | uniform | 27,1 | 69,4 | 11,4 / 11,5 | 2.103 / 10.101 | 24 de 50 |
-| 50 | skewed | 26,9 | 100,7 | 11,2 / 11,4 | 2.090 / 16.017 | 25 de 50 |
+| 10 | uniform | 68,8 → 58,2 | 118,8 → 92,9 | 10,3 → 3,8 | 19.805 / 16.730 | 0 de 10 |
+| 10 | skewed | 68,8 → 58,8 | 155,6 → 137,0 | 10,4 → 3,7 | 26.906 / 25.127 | 0 de 10 |
+| 50 | uniform | 27,1 → 16,0 | 69,4 → 57,8 | 11,4 → 5,2 | 10.101 / 10.101 | 27 de 50 |
+| 50 | skewed | 26,9 → 16,4 | 100,7 → 89,0 | 11,2 → 6,8 | 16.017 / 15.947 | 25 de 50 |
 
-No protocolo novo, o group levou sempre ~10–11 s para estabilizar, contra menos de 1 s (até 8,5 s) no clássico. O motivo está no log. A primeira consumer a entrar recebe as 100 partições, e o broker redistribui aos poucos. A atribuição chega ao cliente na resposta do heartbeat, e o broker usa `group.consumer.heartbeat.interval.ms=5000`, com mínimo de 5000. Mover uma partição custa revogar no dono antigo e atribuir ao novo, dois ciclos de heartbeat: ~10 s. Nesse drain de pré-carga, esses 10 s aparecem inteiros no `balanced` (68,8 s contra 53,7 s, e 27,1 s contra 12,3 s).
+No protocolo novo, a primeira consumer a entrar recebe as 100 partições, e o broker redistribui aos poucos. A atribuição chega ao cliente na resposta do heartbeat, e mover uma partição custa pelo menos dois ciclos: revogar no dono antigo e atribuir ao novo. Com o padrão de 5 s (`group.consumer.heartbeat.interval.ms` e `group.consumer.min.heartbeat.interval.ms`), o group levou sempre ~10–11 s para estabilizar. Com 1 s, levou de 3,7 a 6,8 s. Cada segundo de estabilização aparece no drain do `balanced`: com 50 threads, ele caiu de 27,1 s para 16,0 s, mas continua acima dos 12,3 s do clássico, que estabiliza em menos de 1 s.
 
-O `by-type-status` ficou ainda pior porque o assignor do broker também não conhece a carga das partições. Nestas rodadas ele juntou mais partições quentes na mesma thread: 26.906 mensagens na thread mais carregada com distribuição enviesada, contra 19.038 no clássico.
+O `by-type-status` ficou pior que no clássico nas duas configurações, porque o assignor do broker também não conhece a carga das partições. O padrão se repetiu nas duas baterias: com 50 threads e distribuição uniforme, a thread mais carregada recebeu 10.101 mensagens nas duas. Com estas 29 partições ocupadas, o assignor `uniform` junta partições quentes na mesma thread com mais frequência que o `CooperativeStickyAssignor`: 25.127 mensagens na thread mais carregada com 10 threads e distribuição enviesada, contra 19.038 no clássico.
 
 **3. Rebalance no meio do drain.** Durante a rodada, suba uma segunda instância e ligue os listeners nela:
 
@@ -162,18 +162,20 @@ SERVER_PORT=8081 CONCURRENCY=10 ./gradlew :bootRun
 curl -X POST "localhost:8081/experiment/start?group=both"
 ```
 
-O Prometheus já raspa a porta 8081. O tempo de drain vale o medido pela instância 8080, que marcou o instante zero. Resultado com 10 threads, distribuição uniforme e a segunda instância (mais 10 threads) ligada em t+26 s:
+O Prometheus já raspa a porta 8081. O tempo de drain vale o medido pela instância 8080, que marcou o instante zero. Resultado com 10 threads, distribuição uniforme e a segunda instância (mais 10 threads) ligada em t+26–27 s:
 
 | Protocolo | Braço | Sem a 2ª instância (s) | Com a 2ª instância (s) | Mensagens 8080 / 8081 |
 |---|---|---|---|---|
 | clássico | `balanced` | 53,7 | 55,2 | 54.000 / 46.000 |
 | clássico | `by-type-status` | 88,4 | 71,2 | 60.632 / 39.368 |
-| KIP-848 | `balanced` | 68,8 | 63,5 | 69.474 / 30.526 |
-| KIP-848 | `by-type-status` | 118,8 | 94,7 | 68.643 / 31.357 |
+| KIP-848, heartbeat 5 s | `balanced` | 68,8 | 63,5 | 69.474 / 30.526 |
+| KIP-848, heartbeat 5 s | `by-type-status` | 118,8 | 94,7 | 68.643 / 31.357 |
+| KIP-848, heartbeat 1 s | `balanced` | 58,2 | 54,5 | 66.820 / 33.180 |
+| KIP-848, heartbeat 1 s | `by-type-status` | 92,9 | 79,0 | 69.043 / 30.957 |
 
 No clássico, o `balanced` **não ganhou nada**. Pelo Prometheus, a instância 8080 parou de processar logo depois do rebalance, com exatamente 54.000 mensagens, e a 8081 fez sozinha as 46.000 restantes. O motivo está no log. O `CooperativeStickyAssignor` deixou cada consumer da 8080 com metade das partições que já tinha (por exemplo, a consumer 1 ficou com 0, 10, 20, 30 e 40) e entregou a outra metade para a instância nova. Só que o assignor não olha o lag: a consumer drena as partições mais ou menos uma de cada vez, e as que ficaram com ela já estavam vazias. Todo o backlog foi para a instância nova, e a capacidade total não mudou. O `by-type-status` ganhou porque as partições quentes se espalharam por 20 threads (a thread mais carregada caiu de 16.794 para 10.151 mensagens).
 
-No KIP-848, a segunda instância recebeu menos trabalho (~30% das mensagens), e os dois braços ganharam algo. Mesmo assim, o `balanced` com 20 threads continuou mais lento que o clássico com 10.
+No KIP-848, a segunda instância recebeu menos trabalho (~30% das mensagens), e os dois braços ganharam um pouco nas duas configurações de heartbeat. Mesmo assim, com 20 threads o `balanced` só chegou ao tempo do clássico com 10 (54,5 s contra 53,7 s).
 
 ### Conclusão
 
@@ -181,7 +183,7 @@ No KIP-848, a segunda instância recebeu menos trabalho (~30% das mensagens), e 
 2. **O piso é a partição mais cheia.** Uma partição é atendida por uma thread só. Com 5 ms por mensagem, a partição com duas chaves (6.731 mensagens) segura o drain uniforme em ~34 s, e a chave `tipo:OPEN` mais cheia (12.133 mensagens) segura o enviesado em ~61 s, com qualquer número de threads. Com distribuição real, que é enviesada, a chave de baixa cardinalidade vira hot partition.
 3. **Com chave de alta cardinalidade, o paralelismo escala.** O `balanced` caiu de 53 s para 12 s ao passar de 10 para 50 threads, perto do piso teórico.
 4. **Nenhum assignor olha lag ou carga.** No rebalance clássico, o assignor manteve as partições já drenadas na instância antiga e passou o backlog inteiro para a nova: o braço balanceado não acelerou. O assignor do broker, no KIP-848, também distribui partições sem saber quais são quentes.
-5. **O KIP-848 com a configuração padrão foi mais lento neste experimento.** A formação do group custa ~10 s, porque a atribuição avança a cada heartbeat de 5 s. Isso pesa num drain curto de pré-carga. Os ganhos do protocolo novo (rebalance sem barreira global, menos impacto em groups grandes que mudam com frequência) não aparecem num group pequeno que se forma uma vez. Se o heartbeat for o gargalo, dá para reduzir `group.consumer.min.heartbeat.interval.ms` e `group.consumer.heartbeat.interval.ms` no broker.
+5. **O KIP-848 foi mais lento que o clássico neste experimento, e o heartbeat do broker é a alavanca.** No protocolo novo, a atribuição avança a cada heartbeat. Com o padrão de 5 s, o group levou ~10 s para se formar. Com 1 s, levou ~4–7 s, e o drain do `balanced` com 50 threads caiu de 27,1 s para 16,0 s. Ainda ficou atrás dos 12,3 s do clássico, que estabiliza em menos de 1 s. Os ganhos do protocolo novo (rebalance sem barreira global, menos impacto em groups grandes que mudam com frequência) não aparecem num group pequeno que se forma uma vez para um drain curto. Heartbeat menor também significa mais requisições ao coordenador do group, então reduzi-lo é uma escolha de custo, não um padrão a copiar sem pensar.
 6. **Na prática:** use uma chave de alta cardinalidade (como o id da entidade) quando só precisa de ordem por entidade, que é o caso das ordens de serviço. Uma chave por categoria (tipo, status) só se justifica se a ordem por categoria for requisito, e ela fixa um teto de paralelismo igual ao número de categorias. A chave tipo+status também não garante ordem por ordem de serviço, porque a mesma ordem muda de chave quando muda de status.
 
 **Erro de método corrigido:** a primeira versão destes resultados encerrava a aplicação com kill forçado entre rodadas. Os consumers "fantasmas" seguravam o group até o session timeout, e as rodadas de 50 threads mediram 23 a 28 s de "formação do group", que levaram a uma conclusão errada sobre o custo de muitos consumers. Todos os números acima foram refeitos com encerramento gracioso e com os groups conferidos vazios antes de cada rodada.
