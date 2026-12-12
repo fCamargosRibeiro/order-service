@@ -4,6 +4,8 @@ API REST em Spring Boot que cadastra ordens de serviço, completa o endereço pe
 
 Começou em 2020 como desafio técnico (Spring Boot 2.3 / Java 11, Maven). Hoje está atualizada para **Spring Boot 4.1 / Java 25** e serve de projeto cobaia para testar bibliotecas e POCs de observabilidade (Prometheus, tracing etc.).
 
+O experimento de particionamento no Kafka (chave de alta vs. baixa cardinalidade, protocolo clássico e KIP-848) começou aqui, no PR #1, e foi extraído para o [kafka-partitioning-lab](https://github.com/fCamargosRibeiro/kafka-partitioning-lab).
+
 ## Stack
 
 - Java 25, Gradle 9, Spring Boot 4.1 (Spring Framework 7, Jakarta EE 11)
