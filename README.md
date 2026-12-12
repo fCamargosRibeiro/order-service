@@ -78,6 +78,8 @@ As 29 partições não são estimativa: o `PartitionOccupancyTest` faz a mesma c
 
 Do lado do consumer, os dois braços são iguais: mesma `concurrency`, `max.poll.records=100`, `CooperativeStickyAssignor`, ack `BATCH` e o mesmo handler. O handler paga um custo simulado por mensagem (`PROCESSING_COST`, padrão 5 ms) e despacha o evento para o `ProcessesServiceOrder` do status, sem ir ao banco.
 
+Os dados brutos de cada rodada, uma tabela consolidada (CSV), as evidências de log e o script que reproduz as rodadas estão em [`docs/partitioning-experiment/`](docs/partitioning-experiment/README.md).
+
 ### Módulos
 
 - `event-contract`: o `ServiceOrderEvent`, os nomes dos tópicos e as duas estratégias de chave (`ExperimentTopic`).
