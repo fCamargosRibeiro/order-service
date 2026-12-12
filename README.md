@@ -111,12 +111,23 @@ Parâmetros do order-service: `CONCURRENCY` (padrão 10), `PROCESSING_COST` (pad
 
 **1. Drain com pré-carga.** 100 mil eventos, 5 ms por mensagem:
 
-| Threads | Distribuição | Drain `balanced` (s) | Drain `by-type-status` (s) | Partições vazias (`by-type-status`) |
-|---|---|---|---|---|
-| 10 | uniform | 55,6 | 99,7 | 71 |
-| 10 | skewed | | | |
-| 50 | uniform | | | |
-| 50 | skewed | | | |
+| Threads | Distribuição | Drain `balanced` (s) | Drain `by-type-status` (s) | Partições vazias (`by-type-status`) | Threads ociosas (`by-type-status`) | Mensagens na thread mais carregada (`balanced` / `by-type-status`) |
+|---|---|---|---|---|---|---|
+| 10 | uniform | 55,6 | 99,7 | 71 | 0 de 10 | 10.082 / 16.829 |
+| 10 | skewed | 53,4 | 99,8 | 71 | 0 de 10 | 10.082 / 19.038 |
+| 50 | uniform | 35,2 | 59,3 | 71 | 25 de 50 | 2.113 / 6.766 |
+| 50 | skewed | 40,4 | 98,0 | 71 | 25 de 50 | 2.113 / 13.177 |
+
+O drain é medido do `POST /experiment/start` até o lag zerar, então inclui o tempo de formação do consumer group. Com 50 consumers por group esse tempo deixou de ser desprezível. A tabela abaixo separa as duas fases. A formação vai do start até o último `Successfully joined group` no log, e o restante é o drain com o group já estável:
+
+| Threads | Distribuição | Formação `balanced` / `by-type-status` (s) | Drain estável `balanced` (s) | Drain estável `by-type-status` (s) | Piso `by-type-status` (thread mais carregada × 5 ms) |
+|---|---|---|---|---|---|
+| 10 | uniform | 0,1 / 6,8 | 55,5 | 92,9 | 84,1 |
+| 10 | skewed | 0,1 / 0,2 | 53,3 | 99,6 | 95,2 |
+| 50 | uniform | 23,2 / 23,4 | 12,0 | 35,9 | 33,8 |
+| 50 | skewed | 28,2 / 28,5 | 12,2 | 69,5 | 65,9 |
+
+Cada cenário rodou uma vez, na mesma máquina, com os dois braços ao mesmo tempo na mesma JVM. Os números servem para comparar os braços entre si, não como benchmark absoluto.
 
 Antes de medir, a conta de piso (custo × mensagens na fila mais longa que uma única thread precisa atravessar):
 
@@ -126,7 +137,7 @@ Antes de medir, a conta de piso (custo × mensagens na fila mais longa que uma �
 
 Na rodada de 10 threads com distribuição uniforme, cada thread do `balanced` processou cerca de 10 mil mensagens (de 9.917 a 10.082). No `by-type-status`, a carga por thread foi de 800 (thread 8) a 16.829 (thread 7). Pela conta de custo, 16.829 × 5 ms = 84 s, e o drain medido foi de 99,7 s. O overhead além do custo simulado é parecido nos dois braços: 55,6 s medidos contra 50 s de custo no `balanced`.
 
-Com 10 threads, o `by-type-status` fica acima do piso porque algumas threads somam várias partições quentes. Com 50 threads aparece o efeito central: mais threads aceleram o `balanced`, mas não passam do piso do `by-type-status`.
+Com 10 threads, o `by-type-status` fica acima do piso das partições porque algumas threads somam várias partições quentes. Com 50 threads aparece o efeito central. Na fase estável, o `balanced` cai de ~55 s para ~12 s. O `by-type-status` só cai até a partição mais cheia: 35,9 s no uniforme e 69,5 s no enviesado. Metade das threads (25 de 50) não recebe nenhuma mensagem.
 
 **2. Rebalance no meio do drain.** Durante a rodada, suba uma segunda instância e ligue os listeners nela:
 
@@ -135,8 +146,23 @@ SERVER_PORT=8081 CONCURRENCY=10 ./gradlew :bootRun
 curl -X POST "localhost:8081/experiment/start?group=both"
 ```
 
-O Prometheus já raspa a porta 8081. O tempo de drain vale o medido pela instância 8080, que marcou o instante zero. No `balanced`, a segunda instância divide a carga restante. No `by-type-status`, ela só ajuda se o `CooperativeStickyAssignor` mover para ela alguma partição quente.
+O Prometheus já raspa a porta 8081. O tempo de drain vale o medido pela instância 8080, que marcou o instante zero.
+
+Resultado com 10 threads, distribuição uniforme e a segunda instância (mais 10 threads) ligada em t+26 s:
+
+| | Sem a 2ª instância (s) | Com a 2ª instância (s) |
+|---|---|---|
+| `balanced` | 55,6 | 55,9 |
+| `by-type-status` | 99,7 | 71,9 |
+
+O `balanced` **não ganhou nada**. Pelo Prometheus, a instância 8080 parou de processar logo depois do rebalance, com 54.000 mensagens, e a 8081 fez sozinha as 46.000 restantes. O motivo está no log. O `CooperativeStickyAssignor` deixou cada consumer da 8080 com metade das partições que já tinha (por exemplo, a consumer 1 ficou com 0, 10, 20, 30 e 40) e entregou a outra metade para a instância nova. Só que o assignor não olha o lag: a consumer drena as partições mais ou menos uma de cada vez, e as que ficaram com ela já estavam vazias. Todo o backlog foi para a instância nova, e a capacidade total não mudou.
+
+O `by-type-status` ganhou porque as partições quentes ficaram espalhadas por 20 threads: a thread mais carregada caiu de 16.829 para 10.151 mensagens.
 
 ### Conclusão
 
-_Preencher depois das rodadas._
+1. **Chave de baixa cardinalidade desperdiça partições, e o desperdício não se resolve com threads.** Tipo+status gera 30 chaves, que ocupam 29 das 100 partições. Com 50 threads, 25 ficam sem nenhuma mensagem. Na fase estável, o drain do `by-type-status` foi 3 vezes o do `balanced` com distribuição uniforme (35,9 s contra 12,0 s) e 5,7 vezes com distribuição enviesada (69,5 s contra 12,2 s).
+2. **O piso é a partição mais cheia.** Uma partição é atendida por uma thread só. Com 5 ms por mensagem, a partição com duas chaves (6.731 mensagens) segura o drain uniforme em ~34 s, e a chave `tipo:OPEN` mais cheia (12.133 mensagens) segura o enviesado em ~61 s, com qualquer número de threads. Com distribuição real, que é enviesada, a chave de baixa cardinalidade vira hot partition.
+3. **Muitos consumers custam caro para formar o group.** Com 50 consumers por group (100 na mesma JVM), o protocolo cooperativo levou de 6 a 11 gerações de rebalance e 23 a 28 s até estabilizar. Num drain de pré-carga, isso pesa mais que o ganho de threads: o drain bruto do `balanced` caiu só de 55,6 s para 35,2 s. Próximo passo natural: repetir com o novo protocolo de consumer group (KIP-848, `group.protocol=consumer`).
+4. **O rebalance não leva o lag em conta.** Subir uma instância no meio do drain não acelerou o braço balanceado: o assignor manteve as partições já drenadas e passou o backlog inteiro para a instância nova.
+5. **Na prática:** use uma chave de alta cardinalidade (como o id da entidade) quando só precisa de ordem por entidade, que é o caso das ordens de serviço. Uma chave por categoria (tipo, status) só se justifica se a ordem por categoria for requisito, e ela fixa um teto de paralelismo igual ao número de categorias. A chave tipo+status também não garante ordem por ordem de serviço, porque a mesma ordem muda de chave quando muda de status.
