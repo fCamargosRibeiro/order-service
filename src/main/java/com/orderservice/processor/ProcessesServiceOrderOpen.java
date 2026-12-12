@@ -1,5 +1,6 @@
 package com.orderservice.processor;
 
+import com.orderservice.contract.ServiceOrderEvent;
 import com.orderservice.enumeration.StatusType;
 import com.orderservice.model.ServiceOrder;
 import com.orderservice.service.ServiceOrderService;
@@ -19,6 +20,11 @@ public class ProcessesServiceOrderOpen implements ProcessesServiceOrder {
         log.info("Processando ordem de serviço: " + serviceOrder.getOidServiceOrder());
         serviceOrder.setStatusType(StatusType.PROCESSING);
         service.saveServiceOrder(serviceOrder);
+    }
+
+    @Override
+    public void handle(ServiceOrderEvent event) {
+        log.debug("Evento {}: mudaria o status para PROCESSING", event.id());
     }
 
     @Override

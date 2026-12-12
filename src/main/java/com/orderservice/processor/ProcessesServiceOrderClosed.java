@@ -1,5 +1,6 @@
 package com.orderservice.processor;
 
+import com.orderservice.contract.ServiceOrderEvent;
 import com.orderservice.enumeration.StatusType;
 import com.orderservice.model.ServiceOrder;
 import com.orderservice.service.ServiceOrderService;
@@ -21,6 +22,11 @@ public class ProcessesServiceOrderClosed implements ProcessesServiceOrder {
         log.info("Processando ordem de serviço: " + serviceOrder.getOidServiceOrder());
         serviceOrder.setClosingDate(LocalDateTime.now());
         service.saveServiceOrder(serviceOrder);
+    }
+
+    @Override
+    public void handle(ServiceOrderEvent event) {
+        log.debug("Evento {}: registraria a data de fechamento", event.id());
     }
 
     @Override
