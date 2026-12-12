@@ -4,7 +4,3 @@ plugins {
 }
 
 rootProject.name = 'order-service'
-
-// O projeto raiz é o order-service (API + consumers do experimento).
-// event-contract: evento e tópicos compartilhados; load-producer: gerador de carga didático.
-include 'event-contract', 'load-producer'

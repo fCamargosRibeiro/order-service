@@ -35,6 +35,3 @@ out/
 ### Local ###
 .env
 HELP.md
-
-### Experimento: logs completos das rodadas (grandes; ficam só na máquina) ###
-docs/partitioning-experiment/logs/
