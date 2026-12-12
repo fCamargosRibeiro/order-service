@@ -1,0 +1,15 @@
+plugins {
+    id 'java-library'
+}
+
+description = 'Contrato do evento de ordem de serviço e dos tópicos do experimento de particionamento'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
