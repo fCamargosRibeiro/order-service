@@ -1,5 +1,6 @@
 package com.orderservice.processor;
 
+import com.orderservice.contract.ServiceOrderEvent;
 import com.orderservice.enumeration.StatusType;
 import com.orderservice.model.ServiceOrder;
 import com.orderservice.service.ServiceOrderService;
@@ -21,6 +22,11 @@ public class ProcessesServiceOrderWaitingApproval implements ProcessesServiceOrd
         log.info("Processando ordem de serviço: " + serviceOrder.getOidServiceOrder());
         serviceOrder.setClosingDate(LocalDateTime.now().plusDays(3));
         service.saveServiceOrder(serviceOrder);
+    }
+
+    @Override
+    public void handle(ServiceOrderEvent event) {
+        log.debug("Evento {}: agendaria o fechamento para daqui a 3 dias", event.id());
     }
 
     @Override
