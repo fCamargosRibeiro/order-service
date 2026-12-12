@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +37,33 @@ public class TopicResetter {
             for (String name : names) {
                 createWhenDeleted(admin, name);
             }
+            waitForLeaders(admin, names);
+        }
+    }
+
+    // Logo após a criação as partições ainda não têm líder; publicar antes disso gera NotLeaderOrFollower e retries
+    private void waitForLeaders(AdminClient admin, List<String> names) throws Exception {
+        for (int attempt = 1; attempt <= 60; attempt++) {
+            if (allPartitionsHaveLeader(admin, names)) {
+                log.info("Todas as partições têm líder");
+                return;
+            }
+            Thread.sleep(500);
+        }
+        throw new IllegalStateException("Partições sem líder após 30 s: " + names);
+    }
+
+    private boolean allPartitionsHaveLeader(AdminClient admin, List<String> names) throws Exception {
+        try {
+            return admin.describeTopics(names).allTopicNames().get().values().stream()
+                    .flatMap(description -> description.partitions().stream())
+                    .allMatch(partition -> partition.leader() != null && !partition.leader().isEmpty());
+        } catch (ExecutionException e) {
+            // O tópico recém-criado pode ainda não constar nos metadados do broker
+            if (e.getCause() instanceof UnknownTopicOrPartitionException) {
+                return false;
+            }
+            throw e;
         }
     }
 

@@ -113,7 +113,7 @@ Parâmetros do order-service: `CONCURRENCY` (padrão 10), `PROCESSING_COST` (pad
 
 | Threads | Distribuição | Drain `balanced` (s) | Drain `by-type-status` (s) | Partições vazias (`by-type-status`) |
 |---|---|---|---|---|
-| 10 | uniform | | | |
+| 10 | uniform | 55,6 | 99,7 | 71 |
 | 10 | skewed | | | |
 | 50 | uniform | | | |
 | 50 | skewed | | | |
@@ -123,6 +123,8 @@ Antes de medir, a conta de piso (custo × mensagens na fila mais longa que uma �
 - `balanced`: cada thread recebe 100/N partições com cerca de 1.000 mensagens cada. O piso fica em torno de 50 s com 10 threads e 10 s com 50 threads, e cai à medida que se adicionam threads.
 - `by-type-status` uniforme: cada chave tem cerca de 3.300 mensagens. A partição com duas chaves tem cerca de 6.700, e uma partição é atendida por uma thread só. **O piso é de cerca de 33 s, com qualquer número de threads.**
 - `by-type-status` enviesado: cada chave `tipo:OPEN` tem 12% dos eventos, cerca de 12.000 mensagens. **O piso é de cerca de 60 s, com qualquer número de threads.**
+
+Na rodada de 10 threads com distribuição uniforme, cada thread do `balanced` processou cerca de 10 mil mensagens (de 9.917 a 10.082). No `by-type-status`, a carga por thread foi de 800 (thread 8) a 16.829 (thread 7). Pela conta de custo, 16.829 × 5 ms = 84 s, e o drain medido foi de 99,7 s. O overhead além do custo simulado é parecido nos dois braços: 55,6 s medidos contra 50 s de custo no `balanced`.
 
 Com 10 threads, o `by-type-status` fica acima do piso porque algumas threads somam várias partições quentes. Com 50 threads aparece o efeito central: mais threads aceleram o `balanced`, mas não passam do piso do `by-type-status`.
 
